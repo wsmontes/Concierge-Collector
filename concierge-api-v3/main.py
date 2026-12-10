@@ -40,6 +40,7 @@ from app.api import (
     internal_curations,
     internal_consumer_usage,
     curators,
+    concierge_people,
     og_image,
     metrics,
     collection_associations,
@@ -183,6 +184,7 @@ app.include_router(llm_gateway.router, prefix="/api/v3")
 app.include_router(openai_compat.router, prefix="/api/v3", dependencies=_live_viewer)
 app.include_router(capture.router, prefix="/api/v3")
 app.include_router(curators.router, prefix="/api/v3")
+app.include_router(concierge_people.router, prefix="/api/v3")
 app.include_router(og_image.router, prefix="/api/v3")
 
 
