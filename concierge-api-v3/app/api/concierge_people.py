@@ -3,17 +3,25 @@ File: concierge_people.py
 Purpose: who the people of the Lotier team are on WhatsApp, for the Concierge bot: their name, their numbers and
     what they may do there. The bot reads the whole (short) list and keeps it, so guests' numbers never come here
     and an unknown number is simply a guest.
-Dependencies: fastapi, pymongo, app.core.database, app.core.security (admin role or the service API key).
+Dependencies: fastapi, pymongo, app.core.database, app.core.cms_database, app.core.security (admin role or the
+    service API key).
+
+GET /concierge/state (A2) gives, in one call, the people and the catalog revision of the Collections the bot reads:
+the revision changes when a Collection publishes a new version, or when a member curation or its entity changes
+(concepts, highlights, the house brief...). The bot compares it with the revision it applied and syncs when it moved.
 
 Data: users.concierge = {"phones": ["<digits, with country code>"], "roles": ["admin", "training"]}.
 Only authorized users count: taking away a user's authorization takes away their access in the bot too.
 """
 
+import hashlib
+import json
 import re
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pymongo.database import Database
 
+from app.core.cms_database import CmsReadOnlyDatabase, get_cms_read_database
 from app.core.database import get_database
 from app.core.security import require_role
 
@@ -40,6 +48,14 @@ def _person(user: dict) -> dict | None:
     }
 
 
+def _people(db: Database) -> list[dict]:
+    users = db.users.find(
+        {"authorized": True, "concierge": {"$exists": True}},
+        {"_id": 0, "name": 1, "role": 1, "concierge": 1},
+    )
+    return [person for person in map(_person, users) if person]
+
+
 @router.get("/people")
 def list_concierge_people(
     response: Response,
@@ -48,8 +64,83 @@ def list_concierge_people(
 ) -> dict:
     """People the Concierge bot knows by their WhatsApp number (personal data: admin or service key only)."""
     response.headers["Cache-Control"] = "private, no-store"
-    users = db.users.find(
-        {"authorized": True, "concierge": {"$exists": True}},
-        {"_id": 0, "name": 1, "role": 1, "concierge": 1},
-    )
-    return {"people": [person for person in map(_person, users) if person]}
+    return {"people": _people(db)}
+
+
+def _stamp(document: dict | None) -> str:
+    if not document:
+        return "-"
+    updated = document.get("updatedAt") or document.get("updated_at")
+    return f"{document.get('version')}|{updated.isoformat() if hasattr(updated, 'isoformat') else updated}"
+
+
+def catalog_revision(cms_db, db: Database, slugs: list[str]) -> str:
+    """A short hash of what the bot's catalog is made of: each Collection's published version and members, and
+    each member curation and entity's version and last change. Same inputs, same revision."""
+    parts: list = []
+    for slug in sorted(set(slugs)):
+        collection = cms_db.collection("collections").find_one({"slug": slug}) or {}
+        version = collection.get("currentPublishedVersion")
+        if collection.get("lifecycle") != "published" or not isinstance(version, int):
+            parts.append([slug, None])
+            continue
+        collection_id = str(collection.get("_id"))
+        members = sorted(
+            row["curationId"]
+            for row in cms_db.collection("collection_memberships").find(
+                {
+                    "$and": [
+                        {"collectionId": collection_id},
+                        {"addedInVersion": {"$lte": version}},
+                        {"$or": [{"removedInVersion": None}, {"removedInVersion": {"$gt": version}}]},
+                    ]
+                },
+                {"_id": 0, "curationId": 1},
+            )
+            if isinstance(row.get("curationId"), str)
+        )
+        curations = {
+            c["curation_id"]: c
+            for c in db.curations.find(
+                {"curation_id": {"$in": members}},
+                {"_id": 0, "curation_id": 1, "entity_id": 1, "version": 1, "updatedAt": 1, "status": 1},
+            )
+        }
+        entity_ids = sorted({c.get("entity_id") for c in curations.values() if isinstance(c.get("entity_id"), str)})
+        entities = {
+            e["entity_id"]: e
+            for e in db.entities.find(
+                {"entity_id": {"$in": entity_ids}},
+                {"_id": 0, "entity_id": 1, "version": 1, "updatedAt": 1, "status": 1},
+            )
+        }
+        parts.append(
+            [
+                slug,
+                version,
+                [
+                    [
+                        cid,
+                        (curations.get(cid) or {}).get("status"),
+                        _stamp(curations.get(cid)),
+                        _stamp(entities.get((curations.get(cid) or {}).get("entity_id"))),
+                    ]
+                    for cid in members
+                ],
+            ]
+        )
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+@router.get("/state")
+def concierge_state(
+    response: Response,
+    collections: str = Query(default="curados-sp", description="Comma-separated Collection slugs the bot reads"),
+    auth: dict = Depends(require_role("admin")),  # first: an unauthenticated call never reaches the databases
+    db: Database = Depends(get_database),
+    cms_db: CmsReadOnlyDatabase = Depends(get_cms_read_database),
+) -> dict:
+    """What the bot checks at the start of a conversation: who the team is, and whether its catalog is current."""
+    response.headers["Cache-Control"] = "private, no-store"
+    slugs = [s.strip() for s in collections.split(",") if s.strip()][:10]
+    return {"people": _people(db), "catalog_revision": catalog_revision(cms_db, db, slugs)}

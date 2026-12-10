@@ -43,3 +43,64 @@ def test_only_authorized_people_with_a_number_are_listed(client, people, api_key
 def test_the_list_needs_the_service_key(client):
     assert client.get(URL).status_code == 401
     assert client.get(URL, headers={"X-API-Key": "wrong"}).status_code == 401
+
+
+# ── GET /concierge/state: people + catalog revision (A2) ───────────────────────────────────────────────────────────
+from datetime import datetime, timezone  # noqa: E402
+
+from app.api.concierge_people import catalog_revision  # noqa: E402
+from tests.conftest import InMemoryDatabase  # noqa: E402
+
+
+class _Cms:
+    def __init__(self):
+        self.db = InMemoryDatabase()
+
+    def collection(self, name):
+        return self.db[name]
+
+
+def _catalog():
+    cms, db = _Cms(), InMemoryDatabase()
+    cms.db.collections.insert_one(
+        {"_id": "col1", "slug": "curados-sp", "lifecycle": "published", "currentPublishedVersion": 2}
+    )
+    for cid, added, removed in (("c1", 1, None), ("c2", 2, None), ("c-old", 1, 2)):
+        cms.db.collection_memberships.insert_one(
+            {"collectionId": "col1", "curationId": cid, "addedInVersion": added, "removedInVersion": removed}
+        )
+    stamp = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    for cid, eid in (("c1", "e1"), ("c2", "e2"), ("c-old", "e3")):
+        db.curations.insert_one(
+            {"curation_id": cid, "entity_id": eid, "version": 1, "updatedAt": stamp, "status": "active"}
+        )
+        db.entities.insert_one({"entity_id": eid, "version": 1, "updatedAt": stamp, "status": "active"})
+    return cms, db
+
+
+def test_the_revision_is_stable_while_nothing_changes():
+    cms, db = _catalog()
+    assert catalog_revision(cms, db, ["curados-sp"]) == catalog_revision(cms, db, ["curados-sp"])
+
+
+def test_the_revision_moves_with_a_curation_an_entity_or_a_new_publication():
+    cms, db = _catalog()
+    seen = {catalog_revision(cms, db, ["curados-sp"])}
+    db.curations.update_one({"curation_id": "c1"}, {"$set": {"version": 2}})  # e.g. highlights marked
+    seen.add(catalog_revision(cms, db, ["curados-sp"]))
+    db.entities.update_one({"entity_id": "e2"}, {"$set": {"updatedAt": datetime(2026, 12, 2, tzinfo=timezone.utc)}})
+    seen.add(catalog_revision(cms, db, ["curados-sp"]))
+    cms.db.collections.update_one({"slug": "curados-sp"}, {"$set": {"currentPublishedVersion": 3}})
+    seen.add(catalog_revision(cms, db, ["curados-sp"]))
+    assert len(seen) == 4
+
+
+def test_a_curation_outside_the_published_version_does_not_count():
+    cms, db = _catalog()
+    before = catalog_revision(cms, db, ["curados-sp"])
+    db.curations.update_one({"curation_id": "c-old"}, {"$set": {"version": 9}})
+    assert catalog_revision(cms, db, ["curados-sp"]) == before
+
+
+def test_the_state_needs_the_service_key(client):
+    assert client.get("/api/v3/concierge/state").status_code == 401
