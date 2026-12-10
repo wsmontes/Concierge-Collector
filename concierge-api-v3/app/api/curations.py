@@ -50,7 +50,9 @@ from app.services.curation_service import (
     _normalize_curator_id,
     _is_placeholder_identity,
     _clean_created_by,
+    _store_highlights_on_create,
 )
+from app.services.curation_highlights import resolve_highlights
 from app.api.entities import find_entity
 from app.core.vector_packing import DEFAULT_EMBEDDING_DIMENSIONS, try_pack_vector
 from pymongo.database import Database
@@ -481,6 +483,16 @@ def update_curation_document(
         if entity:
             entity = {k: entity.get(k) for k in ("type", "data")}
             update_data.update(denormalize_curation_location(entity))
+
+    highlights = resolve_highlights(
+        sent="highlights" in update_data,
+        incoming=update_data.get("highlights"),
+        categories=update_data["categories"] if "categories" in update_data else current.get("categories") or {},
+        stored=current.get("highlights"),
+    )
+    update_data.pop("highlights", None)
+    if highlights is not None:
+        update_data["highlights"] = highlights
 
     update_data["updatedAt"] = datetime.now(timezone.utc)
     update_data["version"] = current_version + 1
@@ -977,6 +989,8 @@ def bulk_upsert_curations(
         "curator_id": 1,
         "curator": 1,
         "curator_type": 1,
+        "categories": 1,
+        "highlights": 1,
     }
 
     def _load_existing_group(ids, extra_proj):
@@ -1030,6 +1044,15 @@ def bulk_upsert_curations(
                 doc = curation.model_dump(exclude_unset=True)
                 for key in ("curation_id", "createdAt", "createdBy", "expected_version"):
                     doc.pop(key, None)
+                highlights = resolve_highlights(
+                    sent=doc.get("highlights") is not None,
+                    incoming=doc.get("highlights"),
+                    categories=doc["categories"] if "categories" in doc else existing.get("categories") or {},
+                    stored=existing.get("highlights"),
+                )
+                doc.pop("highlights", None)
+                if highlights is not None:
+                    doc["highlights"] = highlights
                 doc["updatedAt"] = now
                 doc["version"] = existing.get("version", 1) + 1
                 _normalize_curator_id(doc)
@@ -1051,6 +1074,7 @@ def bulk_upsert_curations(
                 updated += 1
             else:
                 doc = curation.model_dump()
+                _store_highlights_on_create(doc)
                 _normalize_curator_id(doc)
                 owner = doc.get("curator_id") or (doc.get("curator") or {}).get("id")
                 if not is_admin_auth(auth) and not _is_placeholder_identity(owner) and owner != auth.get("user"):

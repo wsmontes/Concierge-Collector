@@ -21,6 +21,7 @@ from app.core.security import is_admin_auth
 from app.models.schemas import Curation, CurationCreate
 from app.services.curation_denorm import denormalize_curation_location
 from app.services.catalog_service import ensure_catalog_sequence
+from app.services.curation_highlights import clean_highlights
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +119,14 @@ def find_curation(db, curation_id, projection=None):
     return db.curations.find_one({"curation_id": curation_id}, projection)
 
 
+def _store_highlights_on_create(doc: dict) -> None:
+    """A new curation keeps only valid highlights; without the field it is "not marked" (no key stored)."""
+    if doc.get("highlights") is None:
+        doc.pop("highlights", None)
+    else:
+        doc["highlights"] = clean_highlights(doc["highlights"], doc.get("categories") or {})
+
+
 def create_curation_doc(db: Database, curation: CurationCreate, auth: dict) -> Curation:
     """Cria uma curation com TODAS as regras de domínio (mesmo caminho do
     POST /curations): entity check, denormalização, timestamps/version,
@@ -132,6 +141,7 @@ def create_curation_doc(db: Database, curation: CurationCreate, auth: dict) -> C
 
     # Prepare document
     doc = curation.model_dump()
+    _store_highlights_on_create(doc)
     if curation.entity_id and entity:
         doc.update(denormalize_curation_location(entity))
     doc["_id"] = curation.curation_id

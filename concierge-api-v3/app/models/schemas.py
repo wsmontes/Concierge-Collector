@@ -151,6 +151,13 @@ class CurationBase(BaseModel):
     city: Optional[str] = Field(default=None, description="City (denormalized from entity)")
     type: Optional[str] = Field(default=None, description="Entity type (denormalized from entity)")
     categories: CurationCategories = Field(default_factory=CurationCategories)
+    highlights: Optional[Dict[str, List[str]]] = Field(
+        default=None,
+        description=(
+            "Concepts the curator marked as what the place does best, {category: [concept]}. Only concepts "
+            "present in categories count. Absent/null = not marked (never erases stored highlights); {} clears."
+        ),
+    )
     transcript: Optional[str] = Field(
         default=None,
         validation_alias=AliasChoices("transcript", "unstructured_text"),
@@ -228,6 +235,7 @@ class CurationUpdate(BaseModel):
     status: Optional[CurationStatus] = None
     notes: Optional[CurationNotes] = None
     categories: Optional[CurationCategories] = None
+    highlights: Optional[Dict[str, List[str]]] = None
     transcript: Optional[str] = Field(default=None, validation_alias=AliasChoices("transcript", "unstructured_text"))
     sources: Optional[Dict[str, Any]] = None
     embeddings: Optional[List[Dict]] = None

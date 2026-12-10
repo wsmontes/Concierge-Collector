@@ -180,6 +180,7 @@ def hydrate_public_batch(db: Database, curation_ids: list[str]) -> HydrationBatc
                     "curator.name": 1,
                     "curator_type": 1,
                     "categories": 1,
+                    "highlights": 1,
                     "version": 1,
                     "createdAt": 1,
                     "created_at": 1,
