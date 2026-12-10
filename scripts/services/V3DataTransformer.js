@@ -160,6 +160,10 @@ const V3DataTransformer = (function () {
                 category: mongoCuration.category || null,
                 concept: mongoCuration.concept || null,
                 categories: mongoCuration.categories || {},
+                // Curator highlights: undefined = not marked (kept apart from {} = cleared on purpose)
+                ...(mongoCuration.highlights && typeof mongoCuration.highlights === 'object'
+                    ? { highlights: mongoCuration.highlights }
+                    : {}),
                 sources: mongoCuration.sources || {},
 
                 // Notes
@@ -221,6 +225,10 @@ const V3DataTransformer = (function () {
                 category: localCuration.category || null,
                 concept: localCuration.concept || null,
                 categories: localCuration.categories || {},
+                // Only sent when known locally: the server never erases highlights a client does not send
+                ...(localCuration.highlights && typeof localCuration.highlights === 'object'
+                    ? { highlights: localCuration.highlights }
+                    : {}),
                 sources: localCuration.sources || {},
 
                 // Notes

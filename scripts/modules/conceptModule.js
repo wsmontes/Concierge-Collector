@@ -704,6 +704,9 @@ class ConceptModule {
                 version: existingCuration?.version,
                 // Categories: organized concepts by type
                 categories: this.convertConceptsToCategories(this.uiManager.currentConcepts || []),
+                // Curator highlights (stars): sent once anything was marked or the curation already had them;
+                // otherwise left out ("not marked"), so the server keeps whatever it has
+                ...this.highlightsPayload(this.uiManager.currentConcepts || [], existingCuration),
                 // Notes: separate public and private notes
                 notes: {
                     public: publicNotes || null,
@@ -957,6 +960,56 @@ class ConceptModule {
     }
 
     /**
+     * Curator highlights in the curation shape: {category: [concept]}, same category keys as
+     * convertConceptsToCategories. Input: [{category, value, highlighted}]
+     */
+    convertConceptsToHighlights(concepts) {
+        const highlighted = (concepts || []).filter(concept => concept && concept.highlighted);
+        return this.convertConceptsToCategories(highlighted);
+    }
+
+    /**
+     * The highlights field to save: present when any concept is starred or the stored curation already had
+     * highlights (so un-starring everything clears them); absent otherwise ("not marked").
+     */
+    highlightsPayload(concepts, existingCuration) {
+        const highlights = this.convertConceptsToHighlights(concepts);
+        const known = existingCuration && existingCuration.highlights && typeof existingCuration.highlights === 'object';
+        if (Object.keys(highlights).length === 0 && !known) {
+            return {};
+        }
+        return { highlights };
+    }
+
+    /**
+     * Toggle the curator highlight (star) of one concept and re-render.
+     */
+    toggleHighlight(category, value) {
+        const concept = (this.uiManager.currentConcepts || []).find(
+            item => item.category === category && item.value === value
+        );
+        if (!concept) return;
+        concept.highlighted = !concept.highlighted;
+        this.uiManager.formIsDirty = true;
+        this.renderConcepts();
+    }
+
+    /**
+     * New concepts (from the AI) keep the curator's stars: a starred concept that comes back stays starred,
+     * and a starred concept the AI did not return is kept.
+     */
+    mergeKeepingHighlights(previous, next) {
+        const key = concept => `${concept.category}|${String(concept.value || '').trim().toLowerCase()}`;
+        const starred = new Map((previous || []).filter(c => c && c.highlighted).map(c => [key(c), c]));
+        const merged = (next || []).map(concept => (starred.has(key(concept)) ? { ...concept, highlighted: true } : concept));
+        const present = new Set(merged.map(key));
+        for (const [k, concept] of starred) {
+            if (!present.has(k)) merged.push(concept);
+        }
+        return merged;
+    }
+
+    /**
      * Detect sources from context (transcription, entity, photos, etc.)
      * @param {string} transcription - Transcription text if available
      * @param {Object} entity - Entity object if available
@@ -1066,10 +1119,19 @@ class ConceptModule {
                     const conceptCard = document.createElement('div');
                     conceptCard.className = `concept-card ${cssClass} p-3 bg-white border rounded flex justify-between items-center`;
 
+                    const starred = !!concept.highlighted;
                     conceptCard.innerHTML = `
                         <span>${esc(concept.value)}</span>
-                        <button class="remove-concept text-red-500" data-category="${esc(concept.category)}" data-value="${esc(concept.value)}">&times;</button>
+                        <span class="flex items-center gap-2">
+                            <button type="button" class="highlight-concept ${starred ? 'text-yellow-500' : 'text-gray-300'}" data-category="${esc(concept.category)}" data-value="${esc(concept.value)}" aria-pressed="${starred}" title="${starred ? 'Remove highlight' : 'Mark as highlight'}">${starred ? '&#9733;' : '&#9734;'}</button>
+                            <button class="remove-concept text-red-500" data-category="${esc(concept.category)}" data-value="${esc(concept.value)}">&times;</button>
+                        </span>
                     `;
+
+                    conceptCard.querySelector('.highlight-concept').addEventListener('click', event => {
+                        const { category, value } = event.currentTarget.dataset;
+                        this.toggleHighlight(category, value);
+                    });
 
                     // Add event listener to remove button
                     conceptCard.querySelector('.remove-concept').addEventListener('click', event => {
@@ -1643,7 +1705,7 @@ class ConceptModule {
 
             // First extract concepts
             const concepts = await this.extractConcepts(transcription);
-            this.uiManager.currentConcepts = concepts;
+            this.uiManager.currentConcepts = this.mergeKeepingHighlights(this.uiManager.currentConcepts, concepts);
             this.uiManager.formIsDirty = true;
             this.renderConcepts();
 

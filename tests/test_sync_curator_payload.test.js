@@ -178,3 +178,18 @@ return window.SyncManagerV3;`);
     expect(await sm.processServerCuration({ curation_id: 'c1', version: 5 })).toBe('noop');
   });
 });
+
+describe('cleanCurationForSync — destaques da curadoria', () => {
+  test('envia highlights quando a cópia local os conhece ({} incluído)', () => {
+    const sm = makeSyncManager({ email: 'ana@hotel.com', name: 'Ana' });
+    const base = { curation_id: 'c1', curator_id: 'ana@hotel.com', status: 'draft', categories: { Mood: ['Cozy'] }, notes: {} };
+    expect(sm.cleanCurationForSync({ ...base, highlights: { Mood: ['Cozy'] } }).highlights).toEqual({ Mood: ['Cozy'] });
+    expect(sm.cleanCurationForSync({ ...base, highlights: {} }).highlights).toEqual({});
+  });
+
+  test('sem highlights locais não manda o campo (o servidor preserva o que já foi marcado)', () => {
+    const sm = makeSyncManager({ email: 'ana@hotel.com', name: 'Ana' });
+    const cleaned = sm.cleanCurationForSync({ curation_id: 'c1', curator_id: 'ana@hotel.com', status: 'draft', categories: {}, notes: {} });
+    expect('highlights' in cleaned).toBe(false);
+  });
+});

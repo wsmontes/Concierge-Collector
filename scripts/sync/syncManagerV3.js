@@ -366,6 +366,11 @@ const SyncManagerV3 = ModuleWrapper.defineClass('SyncManagerV3', class {
             cleaned.entity_id = curation.entity_id;
         }
 
+        // Curator highlights only when known locally: absent means "not marked" and never erases them
+        if (curation.highlights && typeof curation.highlights === 'object') {
+            cleaned.highlights = curation.highlights;
+        }
+
         // Include version if present (for updates)
         if (curation.version !== undefined) {
             cleaned.version = curation.version;
