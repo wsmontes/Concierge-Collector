@@ -171,6 +171,7 @@ def report_catalog_status(
             for b in body.get("blocked") or []
             if isinstance(b, dict) and b.get("curation_id")
         ],
+        "houses": {str(k): str(v) for k, v in (body.get("houses") or {}).items()},
         "applied_at": datetime.now(timezone.utc),
     }
     fields = {k: v for k, v in doc.items() if k != "_id"}
@@ -198,6 +199,13 @@ def curation_flags(db: Database, curation_id: str) -> list[dict]:
             flag = {"flag": "out"}
         if updated is not None and applied is not None and updated > applied and flag["flag"] != "out":
             flag["pending"] = True
+        house = (status.get("houses") or {}).get(curation_id)
+        if house:
+            from app.api.concierge_training import training_on_house
+
+            trained = training_on_house(db, status["_id"], {house})
+            if trained:
+                flag["training"] = trained
         out.append({"bot": status["_id"], **flag, "bot_synced_at": applied})
     return out
 

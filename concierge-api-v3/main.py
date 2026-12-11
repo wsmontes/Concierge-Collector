@@ -41,6 +41,7 @@ from app.api import (
     internal_consumer_usage,
     curators,
     concierge_people,
+    concierge_training,
     og_image,
     metrics,
     collection_associations,
@@ -185,6 +186,7 @@ app.include_router(openai_compat.router, prefix="/api/v3", dependencies=_live_vi
 app.include_router(capture.router, prefix="/api/v3")
 app.include_router(curators.router, prefix="/api/v3")
 app.include_router(concierge_people.router, prefix="/api/v3")
+app.include_router(concierge_training.router, prefix="/api/v3")
 app.include_router(og_image.router, prefix="/api/v3")
 
 
