@@ -62,7 +62,7 @@ def _people(db: Database) -> list[dict]:
 def list_concierge_people(
     response: Response,
     db: Database = Depends(get_database),
-    auth: dict = Depends(require_role("admin")),
+    auth: dict = Depends(require_role("concierge")),
 ) -> dict:
     """People the Concierge bot knows by their WhatsApp number (personal data: admin or service key only)."""
     response.headers["Cache-Control"] = "private, no-store"
@@ -138,7 +138,7 @@ def catalog_revision(cms_db, db: Database, slugs: list[str]) -> str:
 def concierge_state(
     response: Response,
     collections: str = Query(default="curados-sp", description="Comma-separated Collection slugs the bot reads"),
-    auth: dict = Depends(require_role("admin")),  # first: an unauthenticated call never reaches the databases
+    auth: dict = Depends(require_role("concierge")),  # first: an unauthenticated call never reaches the databases
     db: Database = Depends(get_database),
     cms_db: CmsReadOnlyDatabase = Depends(get_cms_read_database),
 ) -> dict:
@@ -154,7 +154,7 @@ def concierge_state(
 @router.post("/catalog-status")
 def report_catalog_status(
     body: dict = Body(...),
-    auth: dict = Depends(require_role("admin")),
+    auth: dict = Depends(require_role("concierge")),
     db: Database = Depends(get_database),
 ) -> dict:
     """The bot says which curations are active there and which are blocked (with why), and the revision applied."""
@@ -213,7 +213,7 @@ def curation_flags(db: Database, curation_id: str) -> list[dict]:
 @router.get("/curation-flags/{curation_id}")
 def get_curation_flags(
     curation_id: str,
-    auth: dict = Depends(require_role("admin")),
+    auth: dict = Depends(require_role("concierge")),
     db: Database = Depends(get_database),
 ) -> dict:
     return {"curation_id": curation_id, "bots": curation_flags(db, curation_id)}

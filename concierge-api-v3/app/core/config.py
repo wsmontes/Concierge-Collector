@@ -84,6 +84,9 @@ class Settings(BaseSettings):
     # API Security
     api_secret_key: str = ""
     # Where the Concierge bot listens for change events (spec A10), and the token it expects. Empty: no events.
+    # Spec A6: the Concierge bot's own keys (CSV). They read everything a consumer needs, write only the bot's
+    # routes (concierge/*, places and routes caches), and never curations, entities or users directly.
+    concierge_service_keys: str = ""
     concierge_events_url: str = ""
     concierge_events_token: str = ""
 
@@ -219,6 +222,10 @@ class Settings(BaseSettings):
     @property
     def metrics_key_value(self) -> str:
         return self._required_cms_setting(self.metrics_key, "METRICS_KEY")
+
+    @property
+    def concierge_service_key_list(self) -> List[str]:
+        return [k.strip() for k in self.concierge_service_keys.split(",") if k.strip()]
 
     @property
     def admin_api_key_list(self) -> List[str]:

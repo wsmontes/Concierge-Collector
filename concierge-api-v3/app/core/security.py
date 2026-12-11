@@ -329,6 +329,9 @@ async def verify_access_token(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 
+CONCIERGE_WRITE_PREFIXES = ("/api/v3/concierge/", "/api/v3/places/", "/api/v3/routes/")
+
+
 def verify_auth(
     request: Request,
     api_key: Optional[str] = Security(api_key_header),
@@ -362,6 +365,15 @@ def verify_auth(
             )
         except Exception:
             pass
+
+    # Spec A6: the Concierge bot's key — reads anything, writes only its own routes.
+    if api_key:
+        for concierge_key in settings.concierge_service_key_list:
+            if secrets.compare_digest(api_key, concierge_key):
+                path = request.url.path
+                if request.method in ("GET", "HEAD", "OPTIONS") or path.startswith(CONCIERGE_WRITE_PREFIXES):
+                    return {"authenticated": True, "method": "concierge_key", "role": "concierge"}
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Concierge key cannot write here")
 
     # Try JWT Bearer token
     if bearer:
@@ -448,6 +460,11 @@ def require_role(required: str):
     def dependency(auth: dict = Depends(verify_auth), db=Depends(get_database)) -> dict:
         if auth.get("method") == "api_key":
             return auth
+        if auth.get("method") == "concierge_key":
+            # The bot's key passes only where the route accepts the bot (require_role("concierge")).
+            if required == "concierge":
+                return auth
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Requires {required} role")
 
         email = auth.get("user")
         if not email:
@@ -470,7 +487,8 @@ def require_role(required: str):
 
         stored_role = user.get("role")
         current_role = stored_role if stored_role in ("admin", "curator", "viewer") else "viewer"
-        if not has_role(current_role, required):
+        # A person reaches the bot's routes only as admin.
+        if not has_role(current_role, "admin" if required == "concierge" else required):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Requires {required} role",

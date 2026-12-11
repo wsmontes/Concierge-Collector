@@ -25,7 +25,7 @@ EVENT_TYPES = ("change", "publish", "undo", "discard", "original")
 def set_bot(
     bot: str,
     body: dict = Body(...),
-    auth: dict = Depends(require_role("admin")),
+    auth: dict = Depends(require_role("concierge")),
     db: Database = Depends(get_database),
 ) -> dict:
     """K1: a chatbot and its main collection (the one that keeps its training); other collections only add houses."""
@@ -43,7 +43,7 @@ def set_bot(
 
 
 @router.get("/bots/{bot}")
-def get_bot(bot: str, auth: dict = Depends(require_role("admin")), db: Database = Depends(get_database)) -> dict:
+def get_bot(bot: str, auth: dict = Depends(require_role("concierge")), db: Database = Depends(get_database)) -> dict:
     doc = db.concierge_bots.find_one({"_id": bot})
     if not doc:
         raise HTTPException(status_code=404, detail="bot not registered")
@@ -59,7 +59,7 @@ def _collection_of(db: Database, bot: str) -> str:
 def append_event(
     bot: str,
     body: dict = Body(...),
-    auth: dict = Depends(require_role("admin")),
+    auth: dict = Depends(require_role("concierge")),
     db: Database = Depends(get_database),
 ) -> dict:
     """K2: one training event, idempotent by its id. A publish carries the live snapshot (spec C)."""
@@ -110,7 +110,7 @@ def list_events(
     bot: str,
     after: int = Query(default=0, ge=0),
     limit: int = Query(default=500, ge=1, le=2000),
-    auth: dict = Depends(require_role("admin")),
+    auth: dict = Depends(require_role("concierge")),
     db: Database = Depends(get_database),
 ) -> dict:
     """The events after a sequence, in order: the bot rebuilds its copy from here."""
@@ -132,7 +132,7 @@ def training_on_house(db: Database, bot: str, house_ids: set[str]) -> list[dict]
 
 
 @router.get("/training/{bot}/live")
-def get_live(bot: str, auth: dict = Depends(require_role("admin")), db: Database = Depends(get_database)) -> dict:
+def get_live(bot: str, auth: dict = Depends(require_role("concierge")), db: Database = Depends(get_database)) -> dict:
     live = db.concierge_training_live.find_one({"_id": bot}) or {}
     return {
         "bot": bot,
@@ -140,3 +140,35 @@ def get_live(bot: str, auth: dict = Depends(require_role("admin")), db: Database
         "snapshot": live.get("snapshot") or {},
         "collection": live.get("collection"),
     }
+
+
+TO_FICHA_FIELDS = ("categories", "highlights", "sources")
+
+
+@router.post("/training/{bot}/to-ficha")
+def training_to_ficha(
+    bot: str,
+    body: dict = Body(...),
+    auth: dict = Depends(require_role("concierge")),
+    db: Database = Depends(get_database),
+) -> dict:
+    """Spec A5/Y4: a training change taken into the curation, through the normal update pipeline (CAS, audit),
+    limited to concepts, highlights and the origin. The bot's key never edits a curation any other way."""
+    from app.api.curations import update_curation_document
+    from app.models.schemas import CurationUpdate
+
+    curation_id = str(body.get("curation_id") or "")
+    changes = {k: v for k, v in (body.get("changes") or {}).items() if k in TO_FICHA_FIELDS}
+    if not curation_id or not changes or not body.get("change_id"):
+        raise HTTPException(status_code=422, detail="curation_id, change_id and changes are required")
+    service = {"method": "api_key", "user": None, "role": "admin"}  # the pipeline's service identity
+    stored = update_curation_document(
+        db, curation_id, CurationUpdate(**changes), service, if_match=str(body.get("expected_version") or "") or None
+    )
+    db.concierge_training_events.update_one(
+        {"_id": f"ficha-{body['change_id']}"},
+        {"$set": {"bot": bot, "type": "to_ficha", "curation_id": curation_id, "change_id": body["change_id"],
+                  "at": datetime.now(timezone.utc)}},
+        upsert=True,
+    )
+    return {"ok": True, "curation_id": curation_id, "version": stored.get("version")}
