@@ -586,15 +586,21 @@ const RestaurantModule = ModuleWrapper.defineClass('RestaurantModule', class {
 
         if (this.uiManager.conceptModule && curation.categories) {
             const concepts = [];
+            const highlights = (curation.highlights && typeof curation.highlights === 'object') ? curation.highlights : {};
             Object.entries(curation.categories).forEach(([category, values]) => {
                 if (Array.isArray(values)) {
                     // Try to map back to display name, or use capitalized category
                     const displayCategory = categoryDisplayMap[category] ||
                         (category.charAt(0).toUpperCase() + category.slice(1).replace(/_/g, ' '));
+                    const starred = new Set(
+                        (Array.isArray(highlights[category]) ? highlights[category] : [])
+                            .map(item => String(item).trim().toLowerCase())
+                    );
 
                     values.forEach(val => concepts.push({
                         category: displayCategory,
-                        value: val
+                        value: val,
+                        ...(starred.has(String(val).trim().toLowerCase()) && { highlighted: true })
                     }));
                 }
             });

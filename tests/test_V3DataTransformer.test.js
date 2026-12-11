@@ -251,6 +251,22 @@ describe('V3DataTransformer — curadorias', () => {
   });
 });
 
+describe('V3DataTransformer — destaques da curadoria', () => {
+  test('mongo → local e local → mongo levam highlights; ausente continua ausente', () => {
+    const tr = loadTransformer();
+    const local = tr.mongoCurationToLocal({ curation_id: 'c1', entity_id: 'e1', categories: { Mood: ['Cozy'] }, highlights: { Mood: ['Cozy'] } });
+    expect(local.highlights).toEqual({ Mood: ['Cozy'] });
+    expect(tr.localCurationToMongo(local).highlights).toEqual({ Mood: ['Cozy'] });
+
+    const unmarked = tr.mongoCurationToLocal({ curation_id: 'c2', entity_id: 'e1' });
+    expect('highlights' in unmarked).toBe(false);
+    expect('highlights' in tr.localCurationToMongo(unmarked)).toBe(false);
+
+    const cleared = tr.mongoCurationToLocal({ curation_id: 'c3', entity_id: 'e1', highlights: {} });
+    expect(cleared.highlights).toEqual({});
+  });
+});
+
 describe('V3DataTransformer — transformações em lote', () => {
   test('mongoEntitiesToLocal/localEntitiesToMongo mapeiam 1:1', () => {
     const tr = loadTransformer();

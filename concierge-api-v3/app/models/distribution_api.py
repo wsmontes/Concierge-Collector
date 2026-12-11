@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+from app.services.curation_highlights import clean_highlights
 
 
 class _PublicModel(BaseModel):
@@ -62,6 +63,8 @@ class PublicCuration(_PublicModel):
     description: str | None = None
     curator: PublicCurator = Field(default_factory=PublicCurator)
     categories: dict[str, list[str]] = Field(default_factory=dict)
+    # Concepts the curator marked as strongest; None = not marked yet (not the same as "nothing stands out").
+    highlights: dict[str, list[str]] | None = None
     version: int | None = None
     created_at: str | None = None
     updated_at: str | None = None
@@ -187,6 +190,11 @@ class PublicCurationItemV1(_PublicModel):
                     type="synthetic" if curation.get("curator_type") == "synthetic" else "human",
                 ),
                 categories=_categories(curation.get("categories")),
+                highlights=(
+                    clean_highlights(curation.get("highlights"), _categories(curation.get("categories")))
+                    if isinstance(curation.get("highlights"), dict)
+                    else None
+                ),
                 version=curation.get("version") if isinstance(curation.get("version"), int) else None,
                 created_at=_timestamp(curation, "createdAt", "created_at"),
                 updated_at=_timestamp(curation, "updatedAt", "updated_at"),
