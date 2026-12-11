@@ -8,7 +8,6 @@ FastAPI boundary while preserving every unrelated detail verbatim.
 
 from fastapi import HTTPException
 
-
 _OWNERSHIP_DETAIL = "Cannot modify another curator's curation"
 
 

@@ -61,3 +61,58 @@ def test_a_curation_shows_what_the_training_changed_on_it():
         and flag["training"][0]["change_id"] == "t-1"
         and flag["training"][0]["version"] == "v1"
     )
+
+
+# ── A6: the bot's own key ─────────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_the_concierge_key_reads_and_writes_only_its_routes(client, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "concierge_service_keys", "bot-key")
+    headers = {"X-API-Key": "bot-key"}
+    assert client.get("/api/v3/concierge/bots/none", headers=headers).status_code == 404  # reached the route
+    assert client.patch("/api/v3/curations/c1", json={"status": "active"}, headers=headers).status_code == 403
+    assert client.post("/api/v3/curations", json={}, headers=headers).status_code == 403
+    assert client.get("/api/v3/concierge/bots/none", headers={"X-API-Key": "wrong"}).status_code == 401
+
+
+def test_to_ficha_changes_only_concepts_highlights_and_origin():
+    from app.api.concierge_training import training_to_ficha
+
+    db = _db()
+    db.curations.insert_one(
+        {
+            "_id": "c1",
+            "curation_id": "c1",
+            "curator_id": "u",
+            "curator": {"id": "u", "name": "U"},
+            "categories": {"Mood": ["Lively"]},
+            "status": "active",
+            "version": 1,
+        }
+    )
+    out = training_to_ficha(
+        BOT,
+        body={
+            "curation_id": "c1",
+            "change_id": "t-9",
+            "expected_version": 1,
+            "changes": {
+                "categories": {"Mood": ["Lively", "quiet"]},
+                "highlights": {"Mood": ["quiet"]},
+                "status": "deleted",
+                "sources": {"concierge_training": [{"change_id": "t-9"}]},
+            },
+        },
+        auth={},
+        db=db,
+    )
+    stored = db.curations.find_one({"_id": "c1"})
+    assert (
+        out["ok"]
+        and stored["categories"]["Mood"] == ["Lively", "quiet"]
+        and stored["highlights"] == {"Mood": ["quiet"]}
+    )
+    assert stored["status"] == "active"  # fields outside the allowed three never pass
+    assert stored["sources"]["concierge_training"][0]["change_id"] == "t-9"

@@ -167,8 +167,15 @@ def training_to_ficha(
     )
     db.concierge_training_events.update_one(
         {"_id": f"ficha-{body['change_id']}"},
-        {"$set": {"bot": bot, "type": "to_ficha", "curation_id": curation_id, "change_id": body["change_id"],
-                  "at": datetime.now(timezone.utc)}},
+        {
+            "$set": {
+                "bot": bot,
+                "type": "to_ficha",
+                "curation_id": curation_id,
+                "change_id": body["change_id"],
+                "at": datetime.now(timezone.utc),
+            }
+        },
         upsert=True,
     )
     return {"ok": True, "curation_id": curation_id, "version": stored.get("version")}
