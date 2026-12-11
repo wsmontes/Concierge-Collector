@@ -53,6 +53,7 @@ from app.services.curation_service import (
 )
 from app.api.entities import find_entity
 from app.core.vector_packing import DEFAULT_EMBEDDING_DIMENSIONS, try_pack_vector
+from app.services.concierge_events import notify_concierge
 from pymongo.database import Database
 from openai import OpenAI
 
@@ -566,6 +567,7 @@ def update_curation_document(
     )
     if not result:
         raise HTTPException(status_code=409, detail="Version conflict or curation not found")
+    notify_concierge("catalog")
     return result
 
 
@@ -1123,6 +1125,8 @@ def bulk_upsert_curations(
         except Exception as exc:
             errors.append(BulkItemError(index=idx, id=curation.curation_id, error=str(exc)))
 
+    if created or updated:
+        notify_concierge("catalog")
     return BulkOperationResponse(
         created=created,
         updated=updated,

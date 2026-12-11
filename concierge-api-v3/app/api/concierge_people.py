@@ -18,7 +18,9 @@ import hashlib
 import json
 import re
 
-from fastapi import APIRouter, Depends, Query, Response
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Body, Depends, Query, Response
 from pymongo.database import Database
 
 from app.core.cms_database import CmsReadOnlyDatabase, get_cms_read_database
@@ -144,3 +146,66 @@ def concierge_state(
     response.headers["Cache-Control"] = "private, no-store"
     slugs = [s.strip() for s in collections.split(",") if s.strip()][:10]
     return {"people": _people(db), "catalog_revision": catalog_revision(cms_db, db, slugs)}
+
+
+# ── Per-curation flags per chatbot (spec A11): the bot reports after each sync ────────────────────────────────────
+
+
+@router.post("/catalog-status")
+def report_catalog_status(
+    body: dict = Body(...),
+    auth: dict = Depends(require_role("admin")),
+    db: Database = Depends(get_database),
+) -> dict:
+    """The bot says which curations are active there and which are blocked (with why), and the revision applied."""
+    bot = str(body.get("bot") or "").strip()
+    if not bot:
+        return {"ok": False, "error": "bot is required"}
+    doc = {
+        "_id": bot,
+        "collections": [str(c) for c in body.get("collections") or []],
+        "revision": body.get("revision"),
+        "active": sorted({str(c) for c in body.get("active") or []}),
+        "blocked": [
+            {"curation_id": str(b.get("curation_id")), "reason": str(b.get("reason") or "")}
+            for b in body.get("blocked") or []
+            if isinstance(b, dict) and b.get("curation_id")
+        ],
+        "applied_at": datetime.now(timezone.utc),
+    }
+    fields = {k: v for k, v in doc.items() if k != "_id"}
+    db.concierge_catalog_status.update_one({"_id": bot}, {"$set": fields}, upsert=True)
+    return {"ok": True, "active": len(doc["active"]), "blocked": len(doc["blocked"])}
+
+
+def curation_flags(db: Database, curation_id: str) -> list[dict]:
+    """For each chatbot: active, pending (changed after the bot's last sync), blocked (why) or out."""
+    curation = db.curations.find_one({"curation_id": curation_id}, {"_id": 0, "updatedAt": 1}) or {}
+    updated = curation.get("updatedAt")
+    out = []
+    for status in db.concierge_catalog_status.find({}):
+        blocked = next((b for b in status.get("blocked") or [] if b["curation_id"] == curation_id), None)
+        applied = status.get("applied_at")
+        if applied is not None and applied.tzinfo is None:
+            applied = applied.replace(tzinfo=timezone.utc)
+        if updated is not None and getattr(updated, "tzinfo", None) is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+        if blocked:
+            flag = {"flag": "blocked", "reason": blocked["reason"]}
+        elif curation_id in (status.get("active") or []):
+            flag = {"flag": "active"}
+        else:
+            flag = {"flag": "out"}
+        if updated is not None and applied is not None and updated > applied and flag["flag"] != "out":
+            flag["pending"] = True
+        out.append({"bot": status["_id"], **flag, "bot_synced_at": applied})
+    return out
+
+
+@router.get("/curation-flags/{curation_id}")
+def get_curation_flags(
+    curation_id: str,
+    auth: dict = Depends(require_role("admin")),
+    db: Database = Depends(get_database),
+) -> dict:
+    return {"curation_id": curation_id, "bots": curation_flags(db, curation_id)}

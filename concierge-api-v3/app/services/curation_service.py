@@ -176,6 +176,9 @@ def create_curation_doc(db: Database, curation: CurationCreate, auth: dict) -> C
             )
         raise
 
+    from app.services.concierge_events import notify_concierge
+
+    notify_concierge("catalog")
     # Return created curation
     result = db.curations.find_one({"_id": curation.curation_id}, CURATION_RESPONSE_PROJECTION)
     return Curation(**result)

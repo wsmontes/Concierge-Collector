@@ -83,6 +83,9 @@ class Settings(BaseSettings):
 
     # API Security
     api_secret_key: str = ""
+    # Where the Concierge bot listens for change events (spec A10), and the token it expects. Empty: no events.
+    concierge_events_url: str = ""
+    concierge_events_token: str = ""
 
     # Separação de segredos (2026-08-15, achado #11 do code review):
     # antes API_SECRET_KEY fazia papel duplo (chave do X-API-Key E segredo

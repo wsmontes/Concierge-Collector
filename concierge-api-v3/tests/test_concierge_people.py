@@ -104,3 +104,53 @@ def test_a_curation_outside_the_published_version_does_not_count():
 
 def test_the_state_needs_the_service_key(client):
     assert client.get("/api/v3/concierge/state").status_code == 401
+
+
+# ── Per-curation flags per chatbot (A11) and change events (A10) ─────────────────────────────────────────────────
+
+
+def test_the_bot_reports_and_each_curation_gets_its_flag():
+    from app.api.concierge_people import curation_flags, report_catalog_status
+
+    db = InMemoryDatabase()
+    db.curations.insert_one({"curation_id": "c-active", "updatedAt": datetime(2026, 12, 1, tzinfo=timezone.utc)})
+    db.curations.insert_one({"curation_id": "c-changed", "updatedAt": datetime(2030, 1, 1, tzinfo=timezone.utc)})
+    body = {
+        "bot": "lotier-concierge",
+        "collections": ["curados-sp"],
+        "revision": "r1",
+        "active": ["c-active", "c-changed"],
+        "blocked": [{"curation_id": "c-robot", "reason": "synthetic_curator"}],
+    }
+    assert report_catalog_status(body=body, auth={}, db=db)["ok"]
+    assert curation_flags(db, "c-active")[0]["flag"] == "active" and "pending" not in curation_flags(db, "c-active")[0]
+    assert curation_flags(db, "c-changed")[0]["pending"] is True
+    assert curation_flags(db, "c-robot")[0] == {
+        **curation_flags(db, "c-robot")[0],
+        "flag": "blocked",
+        "reason": "synthetic_curator",
+    }
+    assert curation_flags(db, "c-other")[0]["flag"] == "out"
+
+
+def test_events_are_sent_only_when_configured(monkeypatch):
+    from app.services import concierge_events
+
+    sent = []
+    monkeypatch.setattr(concierge_events, "_post", lambda kind: sent.append(kind))
+    monkeypatch.setattr(concierge_events.settings, "concierge_events_url", "")
+    assert concierge_events.notify_concierge("catalog") is False
+    monkeypatch.setattr(
+        concierge_events.settings, "concierge_events_url", "https://bot.test/internal/tasks/collector-events"
+    )
+    monkeypatch.setattr(concierge_events.settings, "concierge_events_token", "t")
+
+    class _Now:
+        def __init__(self, target, args, daemon):
+            self.target, self.args = target, args
+
+        def start(self):
+            self.target(*self.args)
+
+    monkeypatch.setattr(concierge_events.threading, "Thread", _Now)
+    assert concierge_events.notify_concierge("catalog") is True and sent == ["catalog"]
