@@ -25,7 +25,7 @@ from pymongo.database import Database
 
 from app.core.cms_database import CmsReadOnlyDatabase, get_cms_read_database
 from app.core.database import get_database
-from app.core.security import require_role
+from app.core.security import require_role, verify_auth
 
 router = APIRouter(prefix="/concierge", tags=["concierge"])
 
@@ -213,7 +213,7 @@ def curation_flags(db: Database, curation_id: str) -> list[dict]:
 @router.get("/curation-flags/{curation_id}")
 def get_curation_flags(
     curation_id: str,
-    auth: dict = Depends(require_role("concierge")),
+    auth: dict = Depends(verify_auth),  # any signed-in person of the team sees where a curation is
     db: Database = Depends(get_database),
 ) -> dict:
     return {"curation_id": curation_id, "bots": curation_flags(db, curation_id)}

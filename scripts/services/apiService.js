@@ -356,6 +356,15 @@ const ApiServiceClass = ModuleWrapper.defineClass('ApiServiceClass', class {
         return await response.json();
     }
 
+    /**
+     * Spec A11: where this curation is in each chatbot (active, pending, blocked with reason, out) and what the
+     * training changed on it. Read only.
+     */
+    async getCurationFlags(curationId) {
+        const response = await this.request('GET', `/concierge/curation-flags/${encodeURIComponent(curationId)}`);
+        return await response.json();
+    }
+
     async getCurationCollections(curationId) {
         const endpoint = `${AppConfig.api.backend.endpoints.curations}/${encodeURIComponent(curationId)}/collections`;
         const response = await this.request('GET', endpoint);

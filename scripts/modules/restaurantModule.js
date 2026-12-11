@@ -169,6 +169,38 @@ const RestaurantModule = ModuleWrapper.defineClass('RestaurantModule', class {
      * Show clone action only when editing an existing curation
      * @param {boolean|null} forceVisible - Optional explicit visibility override
      */
+    /**
+     * Spec A11: chips with the curation's state in each chatbot (active, pending, blocked, out, training).
+     * Best effort: no chips when the API does not answer.
+     */
+    async renderChatbotFlags(curationId) {
+        const host = document.getElementById('concepts-container') || this.uiManager.conceptsContainer;
+        if (!curationId || !host || !window.ApiService?.getCurationFlags) return;
+        let flags;
+        try {
+            flags = await window.ApiService.getCurationFlags(curationId);
+        } catch (_) {
+            return;
+        }
+        const labels = { active: 'ativa', blocked: 'bloqueada', out: 'fora' };
+        const esc = (v) => { const d = document.createElement('div'); d.textContent = v == null ? '' : String(v); return d.innerHTML; };
+        const chips = (flags.bots || []).map((bot) => {
+            const parts = [labels[bot.flag] || bot.flag];
+            if (bot.reason) parts.push(bot.reason);
+            if (bot.pending) parts.push('pendente');
+            if (bot.training && bot.training.length) parts.push(`${bot.training.length} ajuste(s) de treino`);
+            return `<span class="chatbot-flag chatbot-flag-${esc(bot.flag)} inline-block px-2 py-1 mr-2 mb-2 rounded border text-sm">${esc(bot.bot)}: ${esc(parts.join(' · '))}</span>`;
+        }).join('');
+        let box = document.getElementById('chatbot-flags');
+        if (!box) {
+            box = document.createElement('div');
+            box.id = 'chatbot-flags';
+            box.className = 'mb-4';
+            host.parentNode.insertBefore(box, host);
+        }
+        box.innerHTML = chips;
+    }
+
     updateCloneButtonVisibility(forceVisible = null) {
         if (!this.cloneButton) {
             this.cloneButton = document.getElementById('clone-curation');
@@ -607,6 +639,7 @@ const RestaurantModule = ModuleWrapper.defineClass('RestaurantModule', class {
 
             this.uiManager.currentConcepts = concepts;
             this.uiManager.renderConcepts();
+            this.renderChatbotFlags(curation.curation_id);
         }
 
         // Estados de microcopy recomeçam zerados a cada carga do
