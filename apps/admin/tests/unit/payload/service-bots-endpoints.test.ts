@@ -10,7 +10,7 @@ const BASE = 'https://admin.example.test/api/admin/v1/service/bots/concierge-bot
 type Doc = Record<string, unknown>
 const lean = <T,>(value: T) => ({ lean: async () => value })
 
-function makeWorld(options: { member?: boolean; pendingAdd?: boolean; currentPublishedVersion?: number | null } = {}) {
+function makeWorld(options: { member?: boolean; pendingAdd?: boolean; pendingRemove?: boolean; currentPublishedVersion?: number | null } = {}) {
   const state = {
     collection: { _id: COLLECTION_ID, slug: 'favorites', draftEpoch: 'e1', draftRevision: 3, revision: 9, currentPublishedVersion: options.currentPublishedVersion ?? 2 } as Doc,
     operations: new Map<string, Doc>(),
@@ -18,6 +18,7 @@ function makeWorld(options: { member?: boolean; pendingAdd?: boolean; currentPub
     jobs: new Map<string, Doc>(),
     member: options.member ?? false,
     pendingAdd: options.pendingAdd ?? false,
+    pendingRemove: options.pendingRemove ?? false,
   }
   const models: Record<string, unknown> = {
     collections: {
@@ -25,14 +26,17 @@ function makeWorld(options: { member?: boolean; pendingAdd?: boolean; currentPub
       findById: (id: string) => lean(id === COLLECTION_ID ? state.collection : null),
     },
     'collection-memberships': { findOne: () => lean(state.member ? { curationId: 'c1' } : null) },
-    'collection-draft-changes': { findOne: () => lean(state.pendingAdd ? { curationId: 'c1' } : null) },
+    'collection-draft-changes': { findOne: () => lean(state.pendingAdd ? { curationId: 'c1', desiredState: 'add' } : state.pendingRemove ? { curationId: 'c1', desiredState: 'remove' } : null) },
     'collection-operations': {
       findOne: (query: Doc) => lean([...state.operations.values()].find((op) => op.idempotencyKey === query.idempotencyKey) ?? null),
       findById: (id: string) => lean(state.operations.get(id) ?? null),
     },
     'collection-operation-items': { find: () => lean(state.items) },
     'collection-publish-jobs': {
-      findOne: (query: Doc) => lean([...state.jobs.values()].find((job) => job.idempotencyKey === query.idempotencyKey) ?? null),
+      findOne: (query: Doc) => {
+        const found = [...state.jobs.values()].find((job) => query.idempotencyKey === undefined || job.idempotencyKey === query.idempotencyKey) ?? null
+        return { ...lean(found), sort: () => lean(found) }
+      },
       findById: (id: string) => lean(state.jobs.get(id) ?? null),
     },
   }
@@ -53,7 +57,8 @@ function build(world: World, overrides: Record<string, unknown> = {}) {
     return operation
   })
   const applyDraftOperation = vi.fn(async () => { world.state.operations.get(OP_ID)!.status = 'committed'; return null })
-  const getPublishPreview = vi.fn(async () => ({ revision: 9, unavailableCount: 0 }))
+  const getPublishPreview = vi.fn(async () => ({ revision: 9, unavailableCount: 0, addCount: 1, removeCount: 0 }))
+  const listVisibleDraftDeltas = vi.fn(async () => [{ curationId: 'c1', desiredState: 'add' }])
   const enqueuePublish = vi.fn(async (_payload: unknown, command: Doc) => {
     const job = { _id: JOB_ID, id: JOB_ID, idempotencyKey: command.idempotencyKey, targetVersion: 3, status: 'queued', collectionId: COLLECTION_ID }
     world.state.jobs.set(JOB_ID, job)
@@ -63,7 +68,7 @@ function build(world: World, overrides: Record<string, unknown> = {}) {
   const hydrateCurations = vi.fn(async () => ({ availableCount: 0, unavailableCount: 1 }))
   const endpoints = serviceBotEndpoints({
     introspector: { introspectBot },
-    enqueueDraftOperation, applyDraftOperation, getPublishPreview, enqueuePublish, runPublishJob,
+    enqueueDraftOperation, applyDraftOperation, getPublishPreview, listVisibleDraftDeltas, enqueuePublish, runPublishJob,
     availability: () => ({ hydrateCurations, introspectAdmin: vi.fn() }),
     sleep: async () => undefined,
     ...overrides,
@@ -81,8 +86,10 @@ function build(world: World, overrides: Record<string, unknown> = {}) {
   const add = (init?: Parameters<typeof call>[4]) => call('post', ':slug/curations', `${BASE}/collections/favorites/curations`, { slug: 'favorites' }, init)
   const remove = (init?: Parameters<typeof call>[4], curationId = 'c1') =>
     call('post', '/remove', `${BASE}/collections/favorites/curations/${curationId}/remove`, { slug: 'favorites', curationId }, init)
+  const publish = (init?: Parameters<typeof call>[4]) => call('post', '/publish', `${BASE}/collections/favorites/publish`, { slug: 'favorites' }, init)
+  const state = (init?: Parameters<typeof call>[4]) => call('get', '/state', `${BASE}/collections/favorites/state`, { slug: 'favorites' }, init)
   const job = (jobId = JOB_ID, key?: string) => call('get', ':jobId', `${BASE}/publish-jobs/${jobId}`, { jobId }, key ? { key } : {})
-  return { add, remove, job, introspectBot, enqueueDraftOperation, applyDraftOperation, getPublishPreview, enqueuePublish, runPublishJob, hydrateCurations, call, endpoints }
+  return { add, remove, publish, state, listVisibleDraftDeltas, job, introspectBot, enqueueDraftOperation, applyDraftOperation, getPublishPreview, enqueuePublish, runPublishJob, hydrateCurations, call, endpoints }
 }
 
 let world: World
@@ -94,6 +101,8 @@ describe('service bot curation routes', () => {
     expect(paths).toEqual([
       'post /admin/v1/service/bots/:bot/collections/:slug/curations',
       'post /admin/v1/service/bots/:bot/collections/:slug/curations/:curationId/remove',
+      'post /admin/v1/service/bots/:bot/collections/:slug/publish',
+      'get /admin/v1/service/bots/:bot/collections/:slug/state',
       'get /admin/v1/service/bots/:bot/publish-jobs/:jobId',
     ])
   })
@@ -198,7 +207,7 @@ describe('service bot curation routes', () => {
   })
 
   test('returns 409 unavailable from the preflight without enqueueing the publish', async () => {
-    const t = build(world, { getPublishPreview: vi.fn(async () => ({ revision: 9, unavailableCount: 1 })) })
+    const t = build(world, { getPublishPreview: vi.fn(async () => ({ revision: 9, unavailableCount: 1, addCount: 1, removeCount: 0 })) })
     const response = await t.add({ body: { curation_id: 'c1' } })
     expect(response.status).toBe(409)
     expect(await response.json()).toEqual({ status: 'unavailable', unavailable: ['c1'], unavailable_count: 1 })
@@ -275,5 +284,136 @@ describe('service bot curation routes', () => {
     world.state.jobs.set(JOB_ID, { _id: JOB_ID, collectionId: COLLECTION_ID, status: 'completed', targetVersion: 3 })
     expect((await t.job()).status).toBe(404)
     expect((await t.job('not-an-id')).status).toBe(404)
+  })
+
+  const unavailablePreview = (count: number) => vi.fn(async () => ({ revision: 9, unavailableCount: count, addCount: 1, removeCount: 0 }))
+
+  test('confirm_unavailable with a matching expected count is passed to enqueuePublish', async () => {
+    const t = build(world, { getPublishPreview: unavailablePreview(4) })
+    const response = await t.add({ body: { curation_id: 'c1', confirm_unavailable: true, expected_unavailable_count: 4 } })
+    expect(response.status).toBe(202)
+    expect(t.enqueuePublish).toHaveBeenCalledWith(world.payload, expect.objectContaining({ confirmUnavailable: true, expectedUnavailableCount: 4 }), expect.anything())
+  })
+
+  test('confirm_unavailable with a mismatching or missing expected count is 409 with the live count', async () => {
+    const t = build(world, { getPublishPreview: unavailablePreview(4) })
+    const wrong = await t.add({ body: { curation_id: 'c1', confirm_unavailable: true, expected_unavailable_count: 3 } })
+    expect(wrong.status).toBe(409)
+    expect(await wrong.json()).toEqual({ status: 'unavailable', unavailable: ['c1'], unavailable_count: 4 })
+    const missing = await t.add({ idem: 'idem-2', body: { curation_id: 'c1', confirm_unavailable: true } })
+    expect(missing.status).toBe(409)
+    expect(t.enqueuePublish).not.toHaveBeenCalled()
+  })
+
+  test('rejects invalid confirm_unavailable / expected_unavailable_count types', async () => {
+    const t = build(world)
+    expect((await t.add({ body: { curation_id: 'c1', confirm_unavailable: 'yes' } })).status).toBe(400)
+    expect((await t.add({ body: { curation_id: 'c1', expected_unavailable_count: -1 } })).status).toBe(400)
+  })
+
+  test('remove passes confirm_unavailable through too', async () => {
+    world = makeWorld({ member: true })
+    const t = build(world, { getPublishPreview: unavailablePreview(2) })
+    expect((await t.remove({ body: {} })).status).toBe(409)
+    const ok = await t.remove({ idem: 'idem-2', body: { confirm_unavailable: true, expected_unavailable_count: 2 } })
+    expect(ok.status).toBe(202)
+    expect(t.enqueuePublish).toHaveBeenCalledWith(world.payload, expect.objectContaining({ confirmUnavailable: true, expectedUnavailableCount: 2 }), expect.anything())
+  })
+
+  test('add already in the draft (new key) skips the enqueue and publishes', async () => {
+    world = makeWorld({ pendingAdd: true })
+    const t = build(world)
+    const response = await t.add({ idem: 'idem-new', body: { curation_id: 'c1' } })
+    expect(response.status).toBe(202)
+    expect(await response.json()).toEqual({ status: 'publishing', publish_job_id: JOB_ID, target_version: 3 })
+    expect(t.enqueueDraftOperation).not.toHaveBeenCalled()
+    expect(t.enqueuePublish).toHaveBeenCalledTimes(1)
+  })
+
+  test('add already in the draft with publish=false reports draft_only without an operation', async () => {
+    world = makeWorld({ pendingAdd: true })
+    const t = build(world)
+    const response = await t.add({ body: { curation_id: 'c1', publish: false } })
+    expect(await response.json()).toEqual({ status: 'draft_only' })
+  })
+
+  test('re-adding a published member with a pending remove enqueues the add', async () => {
+    world = makeWorld({ member: true, pendingRemove: true })
+    const t = build(world)
+    expect((await t.add({ body: { curation_id: 'c1' } })).status).toBe(202)
+    expect(t.enqueueDraftOperation).toHaveBeenCalledWith(world.payload, expect.objectContaining({ action: 'add' }))
+  })
+
+  test('remove already pending in the draft skips the enqueue and publishes', async () => {
+    world = makeWorld({ member: true, pendingRemove: true })
+    const t = build(world)
+    expect((await t.remove({ body: {} })).status).toBe(202)
+    expect(t.enqueueDraftOperation).not.toHaveBeenCalled()
+  })
+
+  test('publish route: 202 with job, requires auth, slug and Idempotency-Key', async () => {
+    const t = build(world)
+    expect((await t.publish({ key: 'bad-key' })).status).toBe(401)
+    expect((await t.publish({ idem: null })).status).toBe(400)
+    const other = await t.call('post', '/publish', `${BASE}/collections/other/publish`, { slug: 'other' }, {})
+    expect(other.status).toBe(403)
+    const response = await t.publish({ body: {} })
+    expect(response.status).toBe(202)
+    expect(await response.json()).toEqual({ status: 'publishing', publish_job_id: JOB_ID, target_version: 3 })
+    expect(t.enqueuePublish).toHaveBeenCalledWith(world.payload, expect.objectContaining({
+      collectionId: COLLECTION_ID, ifMatch: 9, confirmUnavailable: false, actorId: 'service:concierge-bot', idempotencyKey: 'svc:concierge-bot:idem-1',
+    }), expect.anything())
+    expect(t.enqueueDraftOperation).not.toHaveBeenCalled()
+  })
+
+  test('publish route: nothing_to_publish when the draft has no pending change', async () => {
+    const t = build(world, { getPublishPreview: vi.fn(async () => ({ revision: 9, unavailableCount: 0, addCount: 0, removeCount: 0 })) })
+    const response = await t.publish({ body: {} })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ status: 'nothing_to_publish' })
+    expect(t.enqueuePublish).not.toHaveBeenCalled()
+  })
+
+  test('publish route: 409 unavailable, then confirmed publish, and replay conflict on a different body', async () => {
+    const t = build(world, { getPublishPreview: unavailablePreview(5) })
+    const blocked = await t.publish({ body: {} })
+    expect(blocked.status).toBe(409)
+    expect(await blocked.json()).toEqual({ status: 'unavailable', unavailable: [], unavailable_count: 5 })
+    const mismatch = await t.publish({ idem: 'idem-2', body: { confirm_unavailable: true, expected_unavailable_count: 4 } })
+    expect(mismatch.status).toBe(409)
+    expect((await mismatch.json()).unavailable_count).toBe(5)
+    const ok = await t.publish({ idem: 'idem-3', body: { confirm_unavailable: true, expected_unavailable_count: 5 } })
+    expect(ok.status).toBe(202)
+    world.state.jobs.get(JOB_ID)!.confirmedUnavailableCount = 5
+    expect((await t.publish({ idem: 'idem-1', body: {} })).status).toBe(409) // not the same key: just ensures no crash
+    const replayDifferent = await t.publish({ idem: 'idem-3', body: {} })
+    expect(replayDifferent.status).toBe(409)
+    expect((await replayDifferent.json()).error.code).toBe('idempotency_conflict')
+    const replaySame = await t.publish({ idem: 'idem-3', body: { confirm_unavailable: true, expected_unavailable_count: 5 } })
+    expect(replaySame.status).toBe(202)
+    expect(t.enqueuePublish).toHaveBeenCalledTimes(1)
+  })
+
+  test('state route returns the collection state, pending changes, unavailable count and last job', async () => {
+    Object.assign(world.state.collection, { title: 'Favorites', draftState: 'dirty' })
+    world.state.jobs.set(JOB_ID, { _id: JOB_ID, collectionId: COLLECTION_ID, status: 'conflicted', targetVersion: 3, checkpoint: 'unavailable_count_changed' })
+    const t = build(world, { getPublishPreview: unavailablePreview(2) })
+    expect((await t.state({ key: 'bad-key' })).status).toBe(401)
+    const response = await t.state()
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({
+      slug: 'favorites', title: 'Favorites', current_published_version: 2, draft_state: 'dirty', revision: 9, draft_revision: 3,
+      pending: [{ curation_id: 'c1', desired_state: 'add' }], unavailable_count: 2,
+      last_publish_job: { id: JOB_ID, status: 'conflicted', target_version: 3, checkpoint: 'unavailable_count_changed' },
+    })
+  })
+
+  test('state route: unavailable_count is null when the preview cannot be computed, last_publish_job null without jobs', async () => {
+    const t = build(world, { getPublishPreview: vi.fn(async () => { throw new AdminHttpError(423, 'draft_locked') }) })
+    const body = await (await t.state()).json()
+    expect(body.unavailable_count).toBeNull()
+    expect(body.last_publish_job).toBeNull()
+    const other = await t.call('get', '/state', `${BASE}/collections/other/state`, { slug: 'other' }, {})
+    expect(other.status).toBe(403)
   })
 })

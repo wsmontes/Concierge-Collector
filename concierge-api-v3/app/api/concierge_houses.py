@@ -207,3 +207,90 @@ def retire_house(
         {"$set": {"status": "archived", "updatedAt": datetime.now(timezone.utc)}, "$inc": {"version": 1}},
     )
     return {"ok": True, "curation_id": curation_id, "status": "archived"}
+
+
+@router.get("/bots/{bot}/collection")
+def bot_collection_state(
+    bot: str,
+    auth: dict = Depends(require_role("concierge")),
+    db: Database = Depends(get_database),
+) -> dict:
+    """What the bot's Collection holds now (plan "coleção pelo WhatsApp"): the published version, its members with
+    their names, which are unavailable and why (the reason the Admin blocks a publish until someone confirms), and the
+    houses this bot created that are not members. Read-only over the CMS projection."""
+    from app.api.distribution import _membership_query
+    from app.core.cms_database import get_cms_read_database
+    from app.services.distribution_service import hydrate_public_batch
+
+    doc = db.concierge_bots.find_one({"_id": bot})
+    if not doc or not doc.get("main_collection"):
+        raise HTTPException(status_code=404, detail="bot not registered")
+    slug = doc["main_collection"]
+    cms = get_cms_read_database()
+    collection = cms.collection("collections").find_one({"slug": slug})
+    if not collection:
+        raise HTTPException(status_code=404, detail="Collection not found")
+    collection_id = str(collection.get("_id"))
+    version = int(collection.get("currentPublishedVersion") or 0)
+    ids = (
+        [
+            row["curationId"]
+            for row in cms.collection("collection_memberships").find(
+                _membership_query(collection_id, version, None), {"_id": 0, "curationId": 1}
+            )
+            if isinstance(row.get("curationId"), str)
+        ]
+        if version
+        else []
+    )
+    available, unavailable = [], []
+    for start in range(0, len(ids), 500):
+        batch = hydrate_public_batch(db, ids[start : start + 500])
+        available += batch.items
+        unavailable += batch.unavailable
+    names = {
+        str(c.get("curation_id") or c["_id"]): c
+        for c in db.curations.find(
+            {
+                "$or": [
+                    {"curation_id": {"$in": [u.curation_id for u in unavailable]}},
+                    {"_id": {"$in": [u.curation_id for u in unavailable]}},
+                ]
+            },
+            {"curation_id": 1, "restaurant_name": 1, "status": 1, "entity_id": 1, "curator_id": 1},
+        )
+    }
+    members = set(ids)
+    mine = [
+        {
+            "curation_id": str(c.get("curation_id") or c["_id"]),
+            "name": c.get("restaurant_name"),
+            "status": c.get("status"),
+        }
+        for c in db.curations.find(
+            {"sources.concierge_training": {"$exists": True}, "status": {"$nin": ["deleted", "archived"]}},
+            {"curation_id": 1, "restaurant_name": 1, "status": 1, "sources": 1},
+        )
+        if str(c.get("curation_id") or c["_id"]) not in members
+        and any(s.get("bot") == bot for s in (c.get("sources") or {}).get("concierge_training") or [])
+    ]
+    return {
+        "bot": bot,
+        "slug": slug,
+        "title": collection.get("title"),
+        "published_version": version or None,
+        "draft_state": collection.get("draftState"),
+        "members": len(ids),
+        "available": len(available),
+        "unavailable": [
+            {
+                "curation_id": u.curation_id,
+                "reason": u.reason,
+                "name": (names.get(u.curation_id) or {}).get("restaurant_name"),
+                "curation_status": (names.get(u.curation_id) or {}).get("status"),
+                "entity_id": (names.get(u.curation_id) or {}).get("entity_id"),
+            }
+            for u in unavailable
+        ],
+        "bot_houses_outside": mine,
+    }

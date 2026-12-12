@@ -34,12 +34,15 @@ function assertObjectId(value: string): void {
   if (!/^[a-f\d]{24}$/i.test(value)) throw new AdminHttpError(404, 'not_found')
 }
 
-async function visibleDraftDeltaCounts(input: {
+export interface VisibleDraftDelta { curationId: string; desiredState: 'add' | 'remove' }
+
+/** Latest committed draft change per curation visible at the given draft revision. */
+export async function listVisibleDraftDeltas(input: {
   changes: DocumentModel
   collectionId: string
   draftEpoch: string
   draftRevision: number
-}): Promise<{ addCount: number; removeCount: number }> {
+}): Promise<VisibleDraftDelta[]> {
   const cursor = input.changes.find({
     collectionId: input.collectionId,
     draftEpoch: input.draftEpoch,
@@ -49,16 +52,27 @@ async function visibleDraftDeltaCounts(input: {
   }).sort({ curationId: 1, targetDraftRevision: -1 }).cursor() as unknown as AsyncIterable<Record<string, unknown>>
 
   let previousCurationId: string | undefined
-  let addCount = 0
-  let removeCount = 0
+  const deltas: VisibleDraftDelta[] = []
   for await (const change of cursor) {
     const curationId = String(change.curationId)
     if (curationId === previousCurationId) continue
     previousCurationId = curationId
-    if (change.desiredState === 'add') addCount += 1
-    else if (change.desiredState === 'remove') removeCount += 1
+    if (change.desiredState === 'add' || change.desiredState === 'remove') deltas.push({ curationId, desiredState: change.desiredState })
   }
-  return { addCount, removeCount }
+  return deltas
+}
+
+async function visibleDraftDeltaCounts(input: {
+  changes: DocumentModel
+  collectionId: string
+  draftEpoch: string
+  draftRevision: number
+}): Promise<{ addCount: number; removeCount: number }> {
+  const deltas = await listVisibleDraftDeltas(input)
+  return {
+    addCount: deltas.filter((delta) => delta.desiredState === 'add').length,
+    removeCount: deltas.filter((delta) => delta.desiredState === 'remove').length,
+  }
 }
 
 /**

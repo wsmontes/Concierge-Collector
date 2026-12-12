@@ -15,6 +15,8 @@ export function serviceBotEndpoints(dependencies: Partial<ServiceBotDependencies
   return [
     { method: 'post', path: '/admin/v1/service/bots/:bot/collections/:slug/curations', handler: adapt(handlers.addCuration) },
     { method: 'post', path: '/admin/v1/service/bots/:bot/collections/:slug/curations/:curationId/remove', handler: adapt(handlers.removeCuration) },
+    { method: 'post', path: '/admin/v1/service/bots/:bot/collections/:slug/publish', handler: adapt(handlers.publishCollection) },
+    { method: 'get', path: '/admin/v1/service/bots/:bot/collections/:slug/state', handler: adapt(handlers.getState) },
     { method: 'get', path: '/admin/v1/service/bots/:bot/publish-jobs/:jobId', handler: adapt(handlers.getPublishJob) },
   ]
 }

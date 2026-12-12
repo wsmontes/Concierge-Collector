@@ -100,3 +100,49 @@ def test_the_admin_learns_whether_a_key_is_the_bots_and_what_it_may_publish(db, 
     assert wrong["authorized"] is False and wrong["collections"] == []
     unknown = cms_auth.introspect_bot(cms_auth.BotIntrospectionRequest(api_key="bot-key", bot="ghost"), None, db)
     assert unknown["authorized"] is False
+
+
+def test_the_bot_sees_its_collection_with_the_unavailable_members_and_why(db, monkeypatch):
+    from app.core import cms_database
+
+    cms = InMemoryDatabase()
+    cms.collections.insert_one(
+        {"_id": "col-1", "slug": "curados-sp", "title": "Curados SP", "currentPublishedVersion": 3}
+    )
+    for curation_id, added, removed in (("c-ok", 1, None), ("c-closed", 2, None), ("c-gone", 1, 3)):
+        cms.collection_memberships.insert_one(
+            {"collectionId": "col-1", "curationId": curation_id, "addedInVersion": added, "removedInVersion": removed}
+        )
+    monkeypatch.setattr(cms_database, "get_cms_read_database", lambda: cms_database.CmsReadOnlyDatabase(cms))
+    db.entities.insert_one(
+        {"_id": "e-ok", "entity_id": "e-ok", "name": "Casa Boa", "status": "active", "type": "restaurant"}
+    )
+    db.entities.insert_one(
+        {"_id": "e-closed", "entity_id": "e-closed", "name": "Fechou", "status": "inactive", "type": "restaurant"}
+    )
+    db.curations.insert_one(
+        {"_id": "c-ok", "curation_id": "c-ok", "entity_id": "e-ok", "status": "active", "restaurant_name": "Casa Boa"}
+    )
+    db.curations.insert_one(
+        {
+            "_id": "c-closed",
+            "curation_id": "c-closed",
+            "entity_id": "e-closed",
+            "status": "active",
+            "restaurant_name": "Fechou",
+        }
+    )
+    made = _create(db)  # a house this bot created, not a member yet
+    state = concierge_houses.bot_collection_state(BOT, auth={}, db=db)
+    assert state["slug"] == "curados-sp" and state["published_version"] == 3
+    assert state["members"] == 2 and state["available"] == 1  # c-gone left in version 3
+    assert state["unavailable"] == [
+        {
+            "curation_id": "c-closed",
+            "reason": "entity_not_public",
+            "name": "Fechou",
+            "curation_status": "active",
+            "entity_id": "e-closed",
+        }
+    ]
+    assert [h["curation_id"] for h in state["bot_houses_outside"]] == [made["curation_id"]]
