@@ -38,7 +38,7 @@ def test_only_authorized_people_with_a_number_are_listed(client, people, api_key
         "people": [
             {
                 "name": "ana",
-                "email": "",
+                "email": "ana@people.test",
                 "collector_role": "curator",
                 "phones": ["5511900000001"],
                 "roles": ["training"],
