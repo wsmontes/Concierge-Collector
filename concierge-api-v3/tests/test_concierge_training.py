@@ -116,3 +116,59 @@ def test_to_ficha_changes_only_concepts_highlights_and_origin():
     )
     assert stored["status"] == "active"  # fields outside the allowed three never pass
     assert stored["sources"]["concierge_training"][0]["change_id"] == "t-9"
+
+
+def _ficha(db):
+    from app.api.concierge_training import training_to_ficha
+
+    db.curations.insert_one(
+        {
+            "_id": "c1",
+            "curation_id": "c1",
+            "curator_id": "u",
+            "curator": {"id": "u", "name": "U"},
+            "categories": {"Mood": ["Lively"]},
+            "status": "active",
+            "version": 1,
+        }
+    )
+    return training_to_ficha(
+        BOT,
+        body={
+            "curation_id": "c1",
+            "change_id": "t-9",
+            "expected_version": 1,
+            "changes": {"categories": {"Mood": ["Lively", "quiet"]}, "highlights": {"Mood": ["quiet"]}},
+        },
+        auth={},
+        db=db,
+    )
+
+
+def test_a_change_taken_to_the_ficha_keeps_the_before_and_can_be_reverted_once():
+    from app.api.concierge_training import training_to_ficha_revert
+
+    db = _db()
+    _ficha(db)
+    event = db.concierge_training_events.find_one({"_id": "ficha-t-9"})
+    assert event["before"] == {"categories": {"Mood": ["Lively"]}, "highlights": None}
+    out = training_to_ficha_revert(BOT, "t-9", auth={}, db=db)
+    stored = db.curations.find_one({"_id": "c1"})
+    assert out["ok"] and stored["categories"] == {"Mood": ["Lively"]} and not stored.get("highlights")
+    with pytest.raises(HTTPException) as again:
+        training_to_ficha_revert(BOT, "t-9", auth={}, db=db)
+    assert again.value.status_code == 409
+
+
+def test_a_ficha_edited_since_is_not_reverted_over_someones_work():
+    from app.api.concierge_training import training_to_ficha_revert
+
+    db = _db()
+    _ficha(db)
+    db.curations.update_one({"_id": "c1"}, {"$set": {"highlights": {"Mood": ["Lively"]}}})
+    with pytest.raises(HTTPException) as refused:
+        training_to_ficha_revert(BOT, "t-9", auth={}, db=db)
+    assert refused.value.status_code == 409 and "highlights" in refused.value.detail
+    with pytest.raises(HTTPException) as unknown:
+        training_to_ficha_revert(BOT, "t-nope", auth={}, db=db)
+    assert unknown.value.status_code == 404

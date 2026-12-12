@@ -153,14 +153,18 @@ def training_to_ficha(
     db: Database = Depends(get_database),
 ) -> dict:
     """Spec A5/Y4: a training change taken into the curation, through the normal update pipeline (CAS, audit),
-    limited to concepts, highlights and the origin. The bot's key never edits a curation any other way."""
+    limited to concepts, highlights and the origin. The bot's key never edits a curation any other way. The fields
+    as they were before are kept with the event, so the change can be reverted (plan treino-anwar F6.1)."""
     from app.api.curations import update_curation_document
+    from app.services.curation_service import find_curation
     from app.models.schemas import CurationUpdate
 
     curation_id = str(body.get("curation_id") or "")
     changes = {k: v for k, v in (body.get("changes") or {}).items() if k in TO_FICHA_FIELDS}
     if not curation_id or not changes or not body.get("change_id"):
         raise HTTPException(status_code=422, detail="curation_id, change_id and changes are required")
+    current = find_curation(db, curation_id) or {}
+    before = {k: current.get(k) for k in changes}
     service = {"method": "api_key", "user": None, "role": "admin"}  # the pipeline's service identity
     stored = update_curation_document(
         db, curation_id, CurationUpdate(**changes), service, if_match=str(body.get("expected_version") or "") or None
@@ -173,9 +177,50 @@ def training_to_ficha(
                 "type": "to_ficha",
                 "curation_id": curation_id,
                 "change_id": body["change_id"],
+                "before": before,
+                "after": changes,
+                "version_after": stored.get("version"),
                 "at": datetime.now(timezone.utc),
             }
         },
         upsert=True,
     )
     return {"ok": True, "curation_id": curation_id, "version": stored.get("version")}
+
+
+@router.post("/training/{bot}/to-ficha/{change_id}/revert")
+def training_to_ficha_revert(
+    bot: str,
+    change_id: str,
+    auth: dict = Depends(require_role("concierge")),
+    db: Database = Depends(get_database),
+) -> dict:
+    """Plan F6.1: put back the fields a training change took into the curation, as they were before it. Refused when
+    someone changed those fields since (the curation would lose their work): then it is a person's call."""
+    from app.api.curations import update_curation_document
+    from app.services.curation_service import find_curation
+    from app.models.schemas import CurationUpdate
+
+    event = db.concierge_training_events.find_one({"_id": f"ficha-{change_id}", "bot": bot})
+    if not event or "before" not in event:
+        raise HTTPException(status_code=404, detail="no reversible change for this id")
+    if event.get("reverted_at"):
+        raise HTTPException(status_code=409, detail="already reverted")
+    current = find_curation(db, event["curation_id"])
+    if not current:
+        raise HTTPException(status_code=404, detail="Curation not found")
+    moved = [k for k, v in (event.get("after") or {}).items() if current.get(k) != v]
+    if moved:
+        raise HTTPException(
+            status_code=409, detail=f"the curation changed since in: {', '.join(sorted(moved))}; revert by hand"
+        )
+    restore = {k: (v if v is not None else {}) for k, v in (event.get("before") or {}).items()}
+    service = {"method": "api_key", "user": None, "role": "admin"}
+    stored = update_curation_document(
+        db, event["curation_id"], CurationUpdate(**restore), service, if_match=str(current.get("version") or 1)
+    )
+    db.concierge_training_events.update_one(
+        {"_id": f"ficha-{change_id}"},
+        {"$set": {"reverted_at": datetime.now(timezone.utc), "version_reverted": stored.get("version")}},
+    )
+    return {"ok": True, "curation_id": event["curation_id"], "version": stored.get("version")}
