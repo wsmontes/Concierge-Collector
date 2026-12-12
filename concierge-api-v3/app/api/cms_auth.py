@@ -12,6 +12,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse
+from pydantic import BaseModel
 from pymongo.database import Database
 
 from app.core.config import settings
@@ -114,3 +115,35 @@ def introspect_bearer(
         request.headers.get("x-request-id", ""),
     )
     return identity
+
+
+class BotIntrospectionRequest(BaseModel):
+    api_key: str
+    bot: str
+
+
+@router.post("/introspect-bot")
+def introspect_bot(
+    request: BotIntrospectionRequest,
+    _: None = Depends(verify_cms_service),
+    db: Database = Depends(get_database),
+) -> dict:
+    """Plan "casa nova pelo WhatsApp": the Admin asks whether a key is a chatbot's (its own key, or the service API
+    key it uses today) and which Collections that bot may publish (its main one and the ones it was given)."""
+    import secrets as _secrets
+
+    from app.core.security import get_admin_api_keys
+
+    key = request.api_key or ""
+    keys = [*settings.concierge_service_key_list]
+    try:
+        keys += list(get_admin_api_keys())
+    except RuntimeError:
+        pass
+    valid = bool(key) and any(_secrets.compare_digest(key, k) for k in keys if k)
+    bot = db.concierge_bots.find_one({"_id": request.bot}) if valid else None
+    collections = sorted({*(bot or {}).get("collections", []), (bot or {}).get("main_collection")} - {None, ""})
+    logger.info("cms_bot_introspection bot=%s decision=%s", request.bot, "allowed" if bot else "denied")
+    if not bot:
+        return {"authorized": False, "bot": None, "collections": []}
+    return {"authorized": True, "bot": request.bot, "collections": collections}

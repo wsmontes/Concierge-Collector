@@ -1,4 +1,5 @@
 import { readEnv } from '../env'
+import { isServiceActor } from '../auth/service-actor'
 import { AdminHttpError } from '../http/errors'
 import type { PublishAvailabilityClient } from './types'
 
@@ -16,6 +17,8 @@ export class FastApiPublishAvailabilityClient implements PublishAvailabilityClie
   }
 
   async introspectAdmin(actorId: string): Promise<void> {
+    // Service actors (chatbots) were authorized by `introspect-bot` at the service route.
+    if (isServiceActor(actorId)) return
     const response = await this.post('/api/v3/auth/cms/introspect', { subject: actorId }, actorId)
     const identity = await response.json() as { authorized?: unknown; role?: unknown }
     if (identity.authorized !== true || identity.role !== 'admin') throw new AdminHttpError(403, 'authorization_revoked')

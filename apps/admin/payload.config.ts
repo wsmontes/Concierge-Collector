@@ -12,6 +12,7 @@ import { collectionEndpoints } from './src/payload/endpoints/collections'
 import { operationEndpoints } from './src/payload/endpoints/operations'
 import { operationsAdminEndpoints } from './src/payload/endpoints/operations-admin'
 import { publishingEndpoints } from './src/payload/endpoints/publishing'
+import { serviceBotEndpoints } from './src/payload/endpoints/service-bots'
 import { collectionReadEndpoints } from './src/payload/endpoints/collection-reads'
 import { collectorCollectionEndpoints } from './src/payload/endpoints/collector-collections'
 import { applicationEndpoints } from './src/payload/endpoints/applications'
@@ -57,6 +58,8 @@ const collectionsAdminEndpoints = guardFeatureEndpoints('collections_admin', [
   ...operationEndpoints(),
   ...operationsAdminEndpoints(),
   ...publishingEndpoints(),
+  // Machine-only (chatbot X-API-Key); no human session, no CSRF.
+  ...serviceBotEndpoints(),
   ...explorerEndpoints(),
   ...recordEndpoints(),
   // A mídia da Entity (<img> da seção Media) é a mesma superfície de registro:

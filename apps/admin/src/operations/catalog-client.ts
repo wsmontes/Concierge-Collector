@@ -1,4 +1,5 @@
 import { readEnv } from '../env'
+import { isServiceActor } from '../auth/service-actor'
 import { AdminHttpError } from '../http/errors'
 import type { CatalogResolver, ResolvedCurations } from './types'
 
@@ -18,6 +19,8 @@ export class FastApiCatalogClient implements CatalogResolver {
   }
 
   async introspectAdmin(actorId: string): Promise<void> {
+    // Service actors (chatbots) were authorized by `introspect-bot` at the service route.
+    if (isServiceActor(actorId)) return
     const response = await this.post('/api/v3/auth/cms/introspect', actorId, { subject: actorId })
     const identity = await response.json() as CmsAuthorization
     if (!identity.authorized || identity.role !== 'admin') throw new AdminHttpError(403, 'authorization_revoked')

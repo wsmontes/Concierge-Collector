@@ -711,6 +711,16 @@ def require_current_cms_admin(db: Database, actor_subject: str) -> None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="CMS admin access is required")
 
 
+def _registered_bot_actor(db: Database, actor_subject: str) -> bool:
+    """A chatbot acting through the Admin's service route (``service:<bot>``), only for resolving the curations it
+    adds to its own Collection (plan "casa nova pelo WhatsApp"). The Admin checked the bot's key before; here the
+    bot must still be registered. Every other catalog route keeps requiring a live admin."""
+    if not actor_subject.startswith("service:"):
+        return False
+    bot = actor_subject.split(":", 1)[1]
+    return bool(bot) and db.concierge_bots.find_one({"_id": bot}) is not None
+
+
 def resolve_curations(
     db: Database,
     curation_ids: list[str],
@@ -718,7 +728,8 @@ def resolve_curations(
 ) -> ResolveCurationsResponse:
     """Resolve a selection without ever treating catalog eligibility as public availability."""
 
-    require_current_cms_admin(db, actor_subject)
+    if not _registered_bot_actor(db, actor_subject):
+        require_current_cms_admin(db, actor_subject)
     requested_ids = _distinct_in_order(curation_ids)
     records = {
         record["curation_id"]: record

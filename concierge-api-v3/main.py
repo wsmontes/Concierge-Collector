@@ -41,6 +41,7 @@ from app.api import (
     internal_consumer_usage,
     curators,
     concierge_people,
+    concierge_houses,
     concierge_training,
     og_image,
     metrics,
@@ -187,6 +188,7 @@ app.include_router(capture.router, prefix="/api/v3")
 app.include_router(curators.router, prefix="/api/v3")
 app.include_router(concierge_people.router, prefix="/api/v3")
 app.include_router(concierge_training.router, prefix="/api/v3")
+app.include_router(concierge_houses.router, prefix="/api/v3")
 app.include_router(og_image.router, prefix="/api/v3")
 
 

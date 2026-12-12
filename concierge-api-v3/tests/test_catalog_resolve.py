@@ -81,3 +81,23 @@ async def test_resolve_limits_the_internal_batch_to_500(async_client, in_memory_
     )
 
     assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_a_registered_bot_acting_through_the_admin_may_resolve_but_an_unknown_one_may_not(
+    async_client, in_memory_db
+):
+    in_memory_db.concierge_bots.insert_one({"_id": "lotier-concierge", "main_collection": "curados-sp"})
+    in_memory_db.curations.insert_one(active_curation(curation_id="c-active"))
+    allowed = await async_client.post(
+        "/api/v3/catalog/curations/resolve",
+        headers=_service_headers("service:lotier-concierge"),
+        json={"curation_ids": ["c-active"]},
+    )
+    assert allowed.status_code == 200 and allowed.json()["eligible_ids"] == ["c-active"]
+    unknown = await async_client.post(
+        "/api/v3/catalog/curations/resolve",
+        headers=_service_headers("service:ghost"),
+        json={"curation_ids": ["c-active"]},
+    )
+    assert unknown.status_code == 401

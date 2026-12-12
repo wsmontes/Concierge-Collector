@@ -44,6 +44,8 @@ def _person(user: dict) -> dict | None:
         return None
     return {
         "name": user.get("name") or "",
+        # The bot creates curations in the curator's name (plan "casa nova pelo WhatsApp").
+        "email": str(user.get("email") or "").strip().lower(),
         "collector_role": user.get("role") or "viewer",
         "phones": phones,
         "roles": [role for role in ROLES if role in (access.get("roles") or [])],

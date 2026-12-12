@@ -35,7 +35,15 @@ def test_only_authorized_people_with_a_number_are_listed(client, people, api_key
     response = client.get(URL, headers=api_key)
     assert response.status_code == 200
     assert response.json() == {
-        "people": [{"name": "ana", "collector_role": "curator", "phones": ["5511900000001"], "roles": ["training"]}]
+        "people": [
+            {
+                "name": "ana",
+                "email": "",
+                "collector_role": "curator",
+                "phones": ["5511900000001"],
+                "roles": ["training"],
+            }
+        ]
     }
     assert response.headers["cache-control"] == "private, no-store"
 
