@@ -162,3 +162,29 @@ def test_events_are_sent_only_when_configured(monkeypatch):
 
     monkeypatch.setattr(concierge_events.threading, "Thread", _Now)
     assert concierge_events.notify_concierge("catalog") is True and sent == ["catalog"]
+
+
+def test_the_people_list_reads_the_email_of_each_account():
+    """The bot creates curations in the curator's name: the read must fetch the email (a projection that left it out
+    sent every person with an empty email)."""
+    from app.api.concierge_people import _people
+
+    seen = {}
+
+    class Users:
+        def find(self, query, projection):
+            seen["projection"] = projection
+            return [
+                {
+                    "name": "Ana",
+                    "email": "Ana@Example.com",
+                    "role": "curator",
+                    "concierge": {"phones": ["5511900000001"], "roles": ["training"]},
+                }
+            ]
+
+    class Db:
+        users = Users()
+
+    (person,) = _people(Db())
+    assert seen["projection"].get("email") == 1 and person["email"] == "ana@example.com"

@@ -55,7 +55,7 @@ def _person(user: dict) -> dict | None:
 def _people(db: Database) -> list[dict]:
     users = db.users.find(
         {"authorized": True, "concierge": {"$exists": True}},
-        {"_id": 0, "name": 1, "role": 1, "concierge": 1},
+        {"_id": 0, "name": 1, "email": 1, "role": 1, "concierge": 1},
     )
     return [person for person in map(_person, users) if person]
 
